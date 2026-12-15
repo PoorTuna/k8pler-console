@@ -19,8 +19,12 @@ Access the console by running:
 
 {{- if eq .Values.auth.type "disabled" }}
 
-WARNING: auth.type=disabled — every request runs as the static bearer token
-in auth.disabled.staticBearerToken. This is for local development only.
+WARNING: auth.type=disabled — there is no login. Everyone who can reach the
+console acts as
+{{- if include "k8pler-console.usesOwnServiceAccount" . }} a ServiceAccount with the "{{ .Values.auth.disabled.clusterRole }}" ClusterRole.
+{{- else }} the user of auth.disabled.staticBearerToken.
+{{- end }}
+Don't expose it beyond people you would hand that access to.
 {{- end }}
 
 {{- if .Values.dex.enabled }}

@@ -1,0 +1,26 @@
+{{- if and (eq .Values.auth.type "disabled") (eq .Values.service.type "ClusterIP") (not .Values.ingress.enabled) }}
+# There is no login, so without this any pod in the cluster could use the
+# console's permissions through its Service. `kubectl port-forward` and kubelet
+# probes don't come from a pod, and keep working. Only enforced by CNIs that
+# support NetworkPolicy (k3s and k3d do, out of the box).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "k8pler-console.fullname" . }}-no-login
+  labels:
+    {{- include "k8pler-console.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "k8pler-console.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: console
+  policyTypes:
+    - Ingress
+  ingress:
+    # `helm test`
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "k8pler-console.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: test
+{{- end }}

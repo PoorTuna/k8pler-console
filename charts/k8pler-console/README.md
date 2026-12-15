@@ -11,6 +11,8 @@ Kubernetes clusters — with OIDC authentication.
 | Console `Deployment` + `Service` | — | always |
 | Console `ServiceAccount` | `serviceAccount.create` | `true` |
 | `system:auth-delegator` `ClusterRoleBinding` | `serviceAccount.bindAuthDelegator` | `true` |
+| No-login `ClusterRoleBinding` (`auth.disabled.clusterRole`) | `auth.type=disabled` and no `auth.disabled.staticBearerToken` | — |
+| `NetworkPolicy` keeping other pods away from a console without login | `auth.type=disabled`, `service.type=ClusterIP`, no ingress | — |
 | Console `Ingress` | `ingress.enabled` | `false` |
 | OIDC client secret `Secret` | `auth.oidc.clientSecret` set and no `auth.oidc.existingSecret` | — |
 | Custom logo `ConfigMap` (bundled k8pler mark by default) | `console.customLogo.enabled` | `true` |
@@ -35,9 +37,11 @@ Kubernetes clusters — with OIDC authentication.
 ## Quick start
 
 ```bash
-# Fastest: no OIDC, no ingress, single bearer token (local dev only)
+# Fastest: nothing to fill in, nothing else to install. No login, so it is only
+# reachable through `kubectl port-forward`.
 helm install k8pler-console ./charts/k8pler-console \
   -f charts/k8pler-console/examples/minimal-values.yaml
+kubectl port-forward svc/k8pler-console 9000:80
 
 # Full OIDC login flow via bundled Dex
 helm install k8pler-console ./charts/k8pler-console \
@@ -54,7 +58,8 @@ helm install k8pler-console ./charts/k8pler-console \
 
 | File | Description |
 |---|---|
-| [`minimal-values.yaml`](examples/minimal-values.yaml) | `auth.type=disabled`, no ingress — quickest local smoke test |
+| [`minimal-values.yaml`](examples/minimal-values.yaml) | `auth.type=disabled`, no ingress — works as is on any cluster |
+| [`k3s-lan-values.yaml`](examples/k3s-lan-values.yaml) | No login, exposed on the LAN through k3s's built-in load balancer |
 | [`dex-quickstart-values.yaml`](examples/dex-quickstart-values.yaml) | Bundled Dex with one static demo user, ingress for both |
 | [`production-values.yaml`](examples/production-values.yaml) | External OIDC, TLS ingress, resource limits, anti-affinity |
 | [`monitoring-quickstart-values.yaml`](examples/monitoring-quickstart-values.yaml) | Bundled kube-prometheus-stack, sized for a single-node cluster |
@@ -91,7 +96,8 @@ All parameters are documented inline in [`values.yaml`](values.yaml). Key ones:
 | `auth.type` | `oidc` or `disabled` (`openshift` from upstream is not supported by this fork) | `oidc` |
 | `auth.oidc.issuerUrl` | External OIDC issuer. When `dex.enabled=true`, the console always uses Dex's own issuer instead — leave this unset, or set it to match `dex.issuerUrl` exactly (a mismatch fails validation) | — |
 | `auth.oidc.clientSecret` / `auth.oidc.existingSecret` | Exactly one must be set when `auth.type=oidc` | — |
-| `auth.disabled.staticBearerToken` | DEV ONLY — every request runs as this token | — |
+| `auth.disabled.staticBearerToken` | Every request runs as this token. Empty uses the console's own ServiceAccount | — |
+| `auth.disabled.clusterRole` | ClusterRole for that ServiceAccount. Everyone who can reach the console has it; `view` makes the console read-only | `cluster-admin` |
 
 ### Bundled Dex (`dex.*`)
 
@@ -109,7 +115,9 @@ provider) yourself and point `auth.oidc.issuerUrl` at it instead of setting
 ### Monitoring (`monitoring.*`)
 
 Wires the Nodes list's CPU/Memory/Filesystem/Pods columns, the cluster/project
-Utilization dashboards, and the Observe pages to a real Prometheus. Three
+Utilization dashboards, and the Observe pages to a real Prometheus. Not needed
+for basic usage numbers: without it, CPU and memory in the Nodes, Pods and Namespaces lists
+come from `metrics-server` when the cluster has it (k3s and k3d do). Three
 mutually exclusive modes, `disabled` by default (those pages render an empty
 "not available" state, no crashes):
 

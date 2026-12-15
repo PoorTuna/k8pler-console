@@ -15,6 +15,10 @@ import { ConsoleActivePluginsModule } from '@console/plugin-sdk/src/webpack/Cons
 import { CircularDependencyPreset } from './webpack.circular-deps';
 
 const ForkTsCheckerWebpackPlugin = require('fork-ts-checker-webpack-plugin');
+// The copy webpack 4 itself depends on.
+const TerserPlugin = require(require.resolve('terser-webpack-plugin', {
+  paths: [require.resolve('webpack')],
+}));
 
 interface Configuration extends webpack.Configuration {
   devServer?: WebpackDevServerConfiguration;
@@ -31,6 +35,9 @@ const CHECK_CYCLES = process.env.CHECK_CYCLES || 'false';
 const ANALYZE_BUNDLE = process.env.ANALYZE_BUNDLE || 'false';
 const REACT_REFRESH = process.env.REACT_REFRESH;
 const OPENSHIFT_CI = process.env.OPENSHIFT_CI;
+// The type checker is a second process as large as webpack itself. The container
+// image build turns it off here and runs `yarn check-types` beforehand instead.
+const TYPE_CHECK = process.env.TYPE_CHECK || 'true';
 const WDS_PORT = 8080;
 
 // A workaround fix for the breaking change in Node.js v18 due to the change in hashing algorithm.
@@ -278,13 +285,17 @@ const config: Configuration = {
   },
   plugins: [
     new webpack.NormalModuleReplacementPlugin(/^lodash$/, 'lodash-es'),
-    new ForkTsCheckerWebpackPlugin({
-      typescript: {
-        configFile: path.resolve(__dirname, 'tsconfig.json'),
-        diagnosticOptions: { syntactic: true, semantic: true },
-        memoryLimit: 4096,
-      },
-    }),
+    ...(TYPE_CHECK === 'true'
+      ? [
+          new ForkTsCheckerWebpackPlugin({
+            typescript: {
+              configFile: path.resolve(__dirname, 'tsconfig.json'),
+              diagnosticOptions: { syntactic: true, semantic: true },
+              memoryLimit: 4096,
+            },
+          }),
+        ]
+      : []),
     new HtmlWebpackPlugin({
       filename: './tokener.html',
       template: './public/tokener.html',
@@ -357,6 +368,12 @@ if (NODE_ENV === 'production') {
   config.output.chunkFilename = '[name]-chunk-[chunkhash].min.js';
   // Causes error in --mode=production due to scope hoisting
   config.optimization.concatenateModules = false;
+  if (OPENSHIFT_CI) {
+    // webpack's default minimizer, minus one worker process per CPU core.
+    config.optimization.minimizer = [
+      new TerserPlugin({ cache: true, parallel: false, sourceMap: true }),
+    ];
+  }
   config.stats = 'normal';
 }
 

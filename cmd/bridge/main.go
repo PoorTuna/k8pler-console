@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	authopts "github.com/openshift/console/cmd/bridge/config/auth"
+	"github.com/openshift/console/cmd/bridge/config/cluster"
 	"github.com/openshift/console/cmd/bridge/config/session"
 	"github.com/openshift/console/pkg/auth"
 	"github.com/openshift/console/pkg/flags"
@@ -24,6 +25,7 @@ import (
 	oscrypto "github.com/openshift/library-go/pkg/crypto"
 
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/transport"
 	klog "k8s.io/klog/v2"
 )
 
@@ -69,6 +71,9 @@ func main() {
 
 	sessionOptions := session.NewSessionOptions()
 	sessionOptions.AddFlags(fs)
+
+	clusterOptions := &cluster.Options{}
+	clusterOptions.AddFlags(fs)
 
 	// Define commandline / env / config options
 	fs.String("config", "", "The YAML config file.")
@@ -158,6 +163,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	kubeconfigConnection, err := clusterOptions.Connect(fs)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err.Error())
+		os.Exit(1)
+	}
+
 	if err := serverconfig.Validate(fs); err != nil {
 		fmt.Fprintln(os.Stderr, err.Error())
 		os.Exit(1)
@@ -165,6 +176,15 @@ func main() {
 
 	authOptions.ApplyConfig(&cfg.Auth)
 	sessionOptions.ApplyConfig(&cfg.Session)
+
+	if kubeconfigConnection != nil {
+		klog.Infof("Using kubeconfig context %q (%s)", kubeconfigConnection.ContextName, kubeconfigConnection.PublicEndpoint)
+		if authOptions.NeedsKubeconfigUser() {
+			authOptions.UseKubeconfigUser(kubeconfigConnection.TokenSource)
+		} else {
+			kubeconfigConnection.DropCredentials()
+		}
+	}
 
 	baseURL, err := flags.ValidateFlagIsURL("base-address", *fBaseAddress, true)
 	flags.FatalIfFailed(err)
@@ -472,12 +492,23 @@ func main() {
 		}
 
 	case "off-cluster":
-		k8sEndpoint, err = flags.ValidateFlagIsURL("k8s-mode-off-cluster-endpoint", *fK8sModeOffClusterEndpoint, false)
-		flags.FatalIfFailed(err)
-
 		serviceProxyTLSConfig := oscrypto.SecureTLSConfig(&tls.Config{
 			InsecureSkipVerify: *fK8sModeOffClusterSkipVerifyTLS,
 		})
+
+		// The API server gets its own TLS config: the kubeconfig's client
+		// certificate must not be presented to Prometheus, plugins, etc.
+		k8sTLSConfig := serviceProxyTLSConfig
+		if kubeconfigConnection != nil {
+			k8sEndpoint = kubeconfigConnection.Endpoint
+			k8sTLSConfig = oscrypto.SecureTLSConfig(kubeconfigConnection.TLSConfig)
+			if *fK8sModeOffClusterSkipVerifyTLS {
+				k8sTLSConfig.InsecureSkipVerify = true
+			}
+		} else {
+			k8sEndpoint, err = flags.ValidateFlagIsURL("k8s-mode-off-cluster-endpoint", *fK8sModeOffClusterEndpoint, false)
+			flags.FatalIfFailed(err)
+		}
 
 		srv.ServiceClient = &http.Client{
 			Transport: &http.Transport{
@@ -487,7 +518,11 @@ func main() {
 
 		srv.InternalProxiedK8SClientConfig = &rest.Config{
 			Host:      k8sEndpoint.String(),
-			Transport: &http.Transport{TLSClientConfig: serviceProxyTLSConfig},
+			Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: k8sTLSConfig},
+		}
+
+		if kubeconfigConnection != nil && kubeconfigConnection.TokenSource != nil {
+			srv.InternalProxiedK8SClientConfig.WrapTransport = transport.TokenSourceWrapTransport(kubeconfigConnection.TokenSource)
 		}
 
 		if *fK8sModeOffClusterServiceAccountBearerTokenFile != "" {
@@ -495,7 +530,7 @@ func main() {
 		}
 
 		srv.K8sProxyConfig = &proxy.Config{
-			TLSClientConfig:         serviceProxyTLSConfig,
+			TLSClientConfig:         k8sTLSConfig,
 			HeaderBlacklist:         srv.ProxyHeaderDenyList,
 			Endpoint:                k8sEndpoint,
 			UseProxyFromEnvironment: true,
@@ -565,6 +600,9 @@ func main() {
 	apiServerEndpoint := *fK8sPublicEndpoint
 	if apiServerEndpoint == "" {
 		apiServerEndpoint = srv.K8sProxyConfig.Endpoint.String()
+		if kubeconfigConnection != nil {
+			apiServerEndpoint = kubeconfigConnection.PublicEndpoint
+		}
 	}
 	srv.KubeAPIServerURL = apiServerEndpoint
 

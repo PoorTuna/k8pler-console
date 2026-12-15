@@ -31,6 +31,7 @@
     "cypress-postreport": "yarn cypress-merge && yarn cypress-generate",
     "analyze": "ANALYZE_BUNDLE=true NODE_ENV=production NODE_OPTIONS=--max-old-space-size=8192 yarn ts-node ./node_modules/.bin/webpack --mode=production",
     "prettier-all": "prettier --write '**/*.{js,jsx,ts,tsx,json}'",
+    "check-types": "NODE_OPTIONS=--max-old-space-size=4096 tsc --noEmit --project tsconfig.json",
     "ts-node": "ts-node -O '{\"module\":\"commonjs\"}'",
     "generate": "yarn generate-graphql & yarn build-plugin-sdk && yarn build-console-plugin-shared",
     "generate-graphql": "graphql-codegen --config graphql-codegen.yml",

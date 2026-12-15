@@ -2,9 +2,8 @@ replicaCount: 2
 
 image:
   repository: poortuna/k8pler-console
-  # -- No release pipeline publishes a tag matching Chart.yaml's appVersion;
-  # -- "latest" is the only tag actually pushed to Docker Hub. Pin an exact
-  # -- tag for anything beyond a quick try.
+  # -- Each GitHub release (vX.Y.Z tag) pushes X.Y.Z and latest to Docker Hub.
+  # -- Pin an exact tag for anything beyond a quick try.
   tag: "latest"
   pullPolicy: IfNotPresent
 
@@ -68,8 +67,13 @@ auth:
     ocLoginCommand: ""
 
   disabled:
-    # -- DEV ONLY. Static bearer token used for every request when auth.type=disabled.
+    # -- Bearer token every request runs as. Leave empty to use the console's own
+    # -- ServiceAccount, which then gets the ClusterRole below.
     staticBearerToken: ""
+    # -- ClusterRole bound to the console's ServiceAccount when staticBearerToken
+    # -- is empty. There is no login, so EVERYONE who can reach the console has
+    # -- these permissions. Use "view" for a read-only console.
+    clusterRole: cluster-admin
 
 # -- Metrics wiring for the Nodes list, Utilization dashboards, and Observe
 # -- pages. type: disabled | bundled | external

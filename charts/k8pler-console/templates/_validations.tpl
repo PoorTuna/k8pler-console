@@ -29,13 +29,13 @@ Validation: oidc auth needs an issuer URL, either bundled Dex or an external one
 {{- end }}
 
 {{/*
-Validation: disabled auth is dev-only and needs a static bearer token.
+Validation: without a static token, auth.type=disabled runs as the console's
+own ServiceAccount. Never hand cluster-wide permissions to a ServiceAccount
+this chart doesn't own (it could be the namespace's "default").
 */}}
 {{- define "k8pler-console.validateAuthDisabled" -}}
-{{- if eq .Values.auth.type "disabled" }}
-  {{- if not .Values.auth.disabled.staticBearerToken }}
-    {{- fail "auth.type=disabled requires auth.disabled.staticBearerToken (DEV ONLY -- every request runs as this token)" }}
-  {{- end }}
+{{- if and (include "k8pler-console.usesOwnServiceAccount" .) (not .Values.serviceAccount.create) }}
+  {{- fail "auth.type=disabled with serviceAccount.create=false requires auth.disabled.staticBearerToken" }}
 {{- end }}
 {{- end }}
 

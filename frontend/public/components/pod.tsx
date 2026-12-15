@@ -65,6 +65,7 @@ import {
   getContainerState,
   getContainerStatus,
 } from '../module/k8s/container';
+import { fetchPodMetricsFromMetricsServer } from '../module/k8s/metrics-server';
 import { ResourceEventStream } from './events';
 import { DetailsPage } from './factory';
 import ListPageHeader from './factory/ListPage/ListPageHeader';
@@ -123,10 +124,12 @@ import { PodDisruptionBudgetField } from '@console/app/src/components/pdb/PodDis
 import { PodTraffic } from './pod-traffic';
 // Only request metrics if the device's screen width is larger than the
 // breakpoint where metrics are visible.
-const showMetrics =
-  PROMETHEUS_BASE_PATH && PROMETHEUS_TENANCY_BASE_PATH && window.screen.width >= 1200;
+const showMetrics = window.screen.width >= 1200;
 
 const fetchPodMetrics = (namespace: string): Promise<UIActions.PodMetrics> => {
+  if (!PROMETHEUS_BASE_PATH || !PROMETHEUS_TENANCY_BASE_PATH) {
+    return fetchPodMetricsFromMetricsServer(namespace);
+  }
   const metrics = [
     {
       key: 'memory',
