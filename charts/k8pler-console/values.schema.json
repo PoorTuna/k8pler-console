@@ -62,7 +62,8 @@
         "disabled": {
           "type": "object",
           "properties": {
-            "staticBearerToken": { "type": "string", "description": "DEV ONLY" }
+            "staticBearerToken": { "type": "string", "description": "Empty uses the console's own ServiceAccount" },
+            "clusterRole": { "type": "string", "minLength": 1, "default": "cluster-admin" }
           }
         }
       },

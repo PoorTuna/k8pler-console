@@ -38,3 +38,6 @@ cypress-a11y-report.json
 # Packaged Helm charts (build output, not source)
 charts/*.tgz
 charts/**/*.tgz
+# ...except vendored dependencies: Helm refuses to install a chart whose
+# dependencies are missing, even the ones that are switched off.
+!charts/k8pler-console/charts/*.tgz

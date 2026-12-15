@@ -4,6 +4,7 @@ metadata:
   name: "{{ include "k8pler-console.fullname" . }}-test-connection"
   labels:
     {{- include "k8pler-console.labels" . | nindent 4 }}
+    app.kubernetes.io/component: test
   annotations:
     "helm.sh/hook": test
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded

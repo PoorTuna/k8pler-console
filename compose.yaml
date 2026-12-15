@@ -1,0 +1,30 @@
+# Run the console on your machine against any cluster in your kubeconfig:
+#
+#   docker compose up
+#   open http://localhost:9000
+#
+# There is no login: the console acts as your kubeconfig user, which is why the
+# port is only published on 127.0.0.1.
+services:
+  console:
+    image: poortuna/k8pler-console:latest
+    build: .
+    # On Linux, kubeconfigs are usually readable by their owner only: run with
+    # K8PLER_UID=$(id -u).
+    user: "${K8PLER_UID:-1001}"
+    ports:
+      - "127.0.0.1:${K8PLER_PORT:-9000}:9000"
+    environment:
+      # Empty means the kubeconfig's current context.
+      BRIDGE_KUBECONFIG_CONTEXT: "${K8PLER_CONTEXT:-}"
+    volumes:
+      - type: bind
+        source: ${K8PLER_KUBECONFIG:-~/.kube/config}
+        target: /kubeconfig
+        read_only: true
+        bind:
+          create_host_path: false
+    extra_hosts:
+      # Docker Desktop has this name built in, Linux doesn't. It is how a
+      # k3d/kind/k3s cluster on this same machine is reached.
+      - "host.docker.internal:host-gateway"

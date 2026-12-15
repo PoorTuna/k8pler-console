@@ -38,6 +38,7 @@ import {
   LabelList,
 } from '@console/internal/components/utils';
 import { useK8sWatchResource } from '@console/internal/components/utils/k8s-watch-hook';
+import { convertToBaseValue } from '@console/internal/components/utils/units';
 import { NodeModel, MachineModel } from '@console/internal/models';
 import {
   NodeKind,
@@ -45,6 +46,7 @@ import {
   CertificateSigningRequestKind,
   referenceFor,
 } from '@console/internal/module/k8s';
+import { fetchNodeMetricsFromMetricsServer } from '@console/internal/module/k8s/metrics-server';
 import {
   getName,
   getUID,
@@ -248,13 +250,15 @@ const NodesTableRow: React.FC<RowProps<NodeKind, GetNodeStatusExtensions>> = ({
   const nodeName = getName(node);
   const nodeUID = getUID(node);
   const usedMem = metrics?.usedMemory?.[nodeName];
-  const totalMem = metrics?.totalMemory?.[nodeName];
+  // metrics-server only reports usage, so fall back to the capacity on the Node itself.
+  const totalMem =
+    metrics?.totalMemory?.[nodeName] ?? convertToBaseValue(node.status?.capacity?.memory);
   const memory =
     Number.isFinite(usedMem) && Number.isFinite(totalMem)
       ? `${humanizeBinaryBytes(usedMem).string} / ${humanizeBinaryBytes(totalMem).string}`
       : '-';
   const cores = metrics?.cpu?.[nodeName];
-  const totalCores = metrics?.totalCPU?.[nodeName];
+  const totalCores = metrics?.totalCPU?.[nodeName] ?? Number(node.status?.capacity?.cpu);
   const cpu =
     Number.isFinite(cores) && Number.isFinite(totalCores)
       ? t('console-app~{{formattedCores}} cores / {{totalCores}} cores', {
@@ -394,7 +398,10 @@ const NodesTableRow: React.FC<RowProps<NodeKind, GetNodeStatusExtensions>> = ({
   );
 };
 
-const fetchNodeMetrics = (): Promise<NodeMetrics> => {
+const fetchNodeMetrics = (): Promise<Partial<NodeMetrics>> => {
+  if (!PROMETHEUS_BASE_PATH) {
+    return fetchNodeMetricsFromMetricsServer();
+  }
   const metrics = [
     {
       key: 'usedMemory',
@@ -441,7 +448,7 @@ const fetchNodeMetrics = (): Promise<NodeMetrics> => {
   return Promise.all(promises).then((data: any[]) => _.assign({}, ...data));
 };
 
-const showMetrics = PROMETHEUS_BASE_PATH && window.innerWidth > 1200;
+const showMetrics = window.innerWidth > 1200;
 
 const CSRTableRow: React.FC<RowProps<NodeCertificateSigningRequestKind>> = ({
   obj: csr,
@@ -676,7 +683,7 @@ const NodesPage = () => {
     const updateMetrics = async () => {
       try {
         const metrics = await fetchNodeMetrics();
-        dispatch(setNodeMetrics(metrics));
+        dispatch(setNodeMetrics(metrics as NodeMetrics));
       } catch (e) {
         // eslint-disable-next-line no-console
         console.error('Error fetching node metrics: ', e);

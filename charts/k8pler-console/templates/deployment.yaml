@@ -86,7 +86,9 @@ spec:
             - --user-auth-oidc-token-scopes={{ join "," .Values.auth.oidc.tokenScopes }}
             {{- end }}
             {{- end }}
-            {{- if eq .Values.auth.type "disabled" }}
+            {{- if include "k8pler-console.usesOwnServiceAccount" . }}
+            - --k8s-auth-bearer-token-file=/var/run/secrets/kubernetes.io/serviceaccount/token
+            {{- else if eq .Values.auth.type "disabled" }}
             - --k8s-auth-bearer-token={{ .Values.auth.disabled.staticBearerToken }}
             {{- end }}
             {{- if .Values.monitoring.prometheusPublicUrl }}

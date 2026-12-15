@@ -37,7 +37,12 @@ func authMiddlewareWithUser(authenticator auth.Authenticator, csrfVerifier *csrf
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
-			r.Header.Set("Authorization", fmt.Sprintf("Bearer %s", user.Token))
+			// Never forward an Authorization header the client made up. There is
+			// no token when the identity is a TLS client certificate.
+			r.Header.Del("Authorization")
+			if user.Token != "" {
+				r.Header.Set("Authorization", fmt.Sprintf("Bearer %s", user.Token))
+			}
 			h(user, w, r)
 		}),
 	)

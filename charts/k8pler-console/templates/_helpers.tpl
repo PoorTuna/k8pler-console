@@ -60,8 +60,8 @@ Create the name of the service account to use
 {{- end }}
 
 {{/*
-Image tag — values.yaml defaults this to "latest" (the only tag actually
-published); fall back to it here too in case someone blanks the value.
+Image tag — values.yaml defaults this to "latest"; fall back to it here too
+in case someone blanks the value.
 */}}
 {{- define "k8pler-console.imageTag" -}}
 {{- default "latest" .Values.image.tag }}
@@ -176,4 +176,12 @@ internet-facing, so it doesn't need its own TLS listener).
 */}}
 {{- define "k8pler-console.monitoring.prometheusTenancyHost" -}}
 {{- printf "%s.%s.svc:%v" (include "k8pler-console.metricsProxy.fullname" .) .Release.Namespace 8080 }}
+{{- end }}
+
+{{/*
+Non-empty when every request runs as the console's own ServiceAccount:
+auth.type=disabled without a static token.
+*/}}
+{{- define "k8pler-console.usesOwnServiceAccount" -}}
+{{- if and (eq .Values.auth.type "disabled") (not .Values.auth.disabled.staticBearerToken) }}true{{- end }}
 {{- end }}

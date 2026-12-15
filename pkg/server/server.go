@@ -157,6 +157,7 @@ type Server struct {
 	GrafanaPublicURL                    *url.URL
 	I18nNamespaces                      []string
 	InactivityTimeout                   int
+	AuthDisabled                        bool
 	InternalProxiedK8SClientConfig      *rest.Config
 	K8sMode                             string
 	K8sProxyConfig                      *proxy.Config
@@ -216,6 +217,16 @@ func (s *Server) gitopsProxyEnabled() bool {
 	return s.GitOpsProxyConfig != nil
 }
 
+// anonymousRoundTripper returns a transport that reaches the API server but adds
+// no bearer token. rest.AnonymousClientConfig discards a custom Transport, and
+// with it the cluster's CA, so that one is used as is.
+func anonymousRoundTripper(config *rest.Config) (http.RoundTripper, error) {
+	if config.Transport != nil {
+		return config.Transport, nil
+	}
+	return rest.TransportFor(rest.AnonymousClientConfig(config))
+}
+
 func (s *Server) HTTPHandler() (http.Handler, error) {
 	if s.Authenticator == nil {
 		return s.NoAuthConfiguredHandler(), nil
@@ -233,7 +244,7 @@ func (s *Server) HTTPHandler() (http.Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to set up a dynamic client: %w", err)
 	}
-	anonymousInternalProxiedK8SRT, err := rest.TransportFor(rest.AnonymousClientConfig(s.InternalProxiedK8SClientConfig))
+	anonymousInternalProxiedK8SRT, err := anonymousRoundTripper(s.InternalProxiedK8SClientConfig)
 	if err != nil {
 		return nil, fmt.Errorf("failed to set up an anonymous roundtripper: %w", err)
 	}
@@ -342,9 +353,11 @@ func (s *Server) HTTPHandler() (http.Handler, error) {
 	handler.InitPayload = resolver.InitPayload
 	graphQLHandler := handler.NewHandlerFunc(schema, &relay.Handler{Schema: schema})
 	handle("/api/graphql", authHandlerWithUser(func(user *auth.User, w http.ResponseWriter, r *http.Request) {
-		ctx := context.WithValue(context.Background(), resolver.HeadersKey, map[string]string{
-			"Authorization": fmt.Sprintf("Bearer %s", user.Token),
-		})
+		headers := map[string]string{}
+		if user.Token != "" {
+			headers["Authorization"] = fmt.Sprintf("Bearer %s", user.Token)
+		}
+		ctx := context.WithValue(context.Background(), resolver.HeadersKey, headers)
 		graphQLHandler(w, r.WithContext(ctx))
 	}))
 
@@ -670,6 +683,7 @@ func (s *Server) indexHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	jsg := &jsGlobals{
+		AuthDisabled:              s.AuthDisabled,
 		ConsoleVersion:            version.Version,
 		BasePath:                  s.BaseURL.Path,
 		LoginURL:                  proxy.SingleJoiningSlash(s.BaseURL.String(), authLoginEndpoint),

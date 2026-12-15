@@ -8,9 +8,11 @@ import (
 	"os"
 
 	"github.com/coreos/pkg/flagutil"
+	xoauth2 "golang.org/x/oauth2"
 
 	utilerrors "k8s.io/apimachinery/pkg/util/errors"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/transport"
 	"k8s.io/klog/v2"
 
 	"github.com/openshift/console/cmd/bridge/config/flagvalues"
@@ -37,11 +39,22 @@ type AuthOptions struct {
 
 	// DEV ONLY. When authentication is disabled, this token will be used for all requests.
 	StaticUserBearerToken string
+	// Like StaticUserBearerToken, but re-read so that it can be rotated.
+	StaticUserBearerTokenFile string
+	// Set by UseKubeconfigUser, not by a flag.
+	kubeconfigUser *kubeconfigUser
 
 	ExtraScopes flagutil.StringSliceFlag
 
 	InactivityTimeoutSeconds int
 	LogoutRedirect           string
+}
+
+// kubeconfigUser is the identity every request runs as when authentication is
+// disabled and the bridge was started from a kubeconfig. A nil tokenSource
+// means the user authenticates with a TLS client certificate.
+type kubeconfigUser struct {
+	tokenSource xoauth2.TokenSource
 }
 
 type CompletedOptions struct {
@@ -56,7 +69,9 @@ type completedOptions struct {
 	CAFilePath     string
 	OCLoginCommand string
 
-	StaticUserBearerToken string
+	StaticUserBearerToken     string
+	StaticUserBearerTokenFile string
+	kubeconfigUser            *kubeconfigUser
 
 	ExtraScopes []string
 
@@ -77,6 +92,8 @@ func (c *AuthOptions) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.CAFilePath, "user-auth-oidc-ca-file", "", "Path to a PEM file for the OIDC/OAuth2 issuer CA.")
 	fs.StringVar(&c.OCLoginCommand, "user-auth-oidc-oc-login-command", "", "External OIDC OC login command which will be displayed in the console 'Copy Login Command' dialog.")
 	fs.StringVar(&c.StaticUserBearerToken, "k8s-auth-bearer-token", "", "DEV ONLY. Static user token to be used when authentication is disabled. Can only be used with --user-auth=\"disabled\".")
+
+	fs.StringVar(&c.StaticUserBearerTokenFile, "k8s-auth-bearer-token-file", "", "File containing the static user token to be used when authentication is disabled, e.g. a mounted ServiceAccount token. Everyone who can reach the console acts as this user. Can only be used with --user-auth=\"disabled\".")
 
 	fs.Var(&c.ExtraScopes, "user-auth-oidc-token-scopes", "Comma-separated list of extra scopes to request ID tokens with")
 
@@ -102,6 +119,20 @@ func (c *AuthOptions) ApplyConfig(config *serverconfig.Auth) {
 	}
 }
 
+// NeedsKubeconfigUser reports whether requests should run as the kubeconfig's
+// user, as opposed to a logged-in user or an explicitly configured token.
+func (c *AuthOptions) NeedsKubeconfigUser() bool {
+	return c.AuthType == flagvalues.AuthTypeDisabled &&
+		c.StaticUserBearerToken == "" &&
+		c.StaticUserBearerTokenFile == ""
+}
+
+// UseKubeconfigUser runs every request as the kubeconfig's user. A nil
+// tokenSource means that user authenticates with a TLS client certificate.
+func (c *AuthOptions) UseKubeconfigUser(tokenSource xoauth2.TokenSource) {
+	c.kubeconfigUser = &kubeconfigUser{tokenSource: tokenSource}
+}
+
 func (c *AuthOptions) Complete() (*CompletedOptions, error) {
 	// default values before running validation
 	if len(c.AuthType) == 0 {
@@ -118,14 +149,16 @@ func (c *AuthOptions) Complete() (*CompletedOptions, error) {
 	}
 
 	completed := &completedOptions{
-		AuthType:                 c.AuthType,
-		ClientID:                 c.ClientID,
-		ClientSecret:             c.ClientSecret,
-		ExtraScopes:              c.ExtraScopes,
-		CAFilePath:               c.CAFilePath,
-		InactivityTimeoutSeconds: c.InactivityTimeoutSeconds,
-		OCLoginCommand:           c.OCLoginCommand,
-		StaticUserBearerToken:    c.StaticUserBearerToken,
+		AuthType:                  c.AuthType,
+		ClientID:                  c.ClientID,
+		ClientSecret:              c.ClientSecret,
+		ExtraScopes:               c.ExtraScopes,
+		CAFilePath:                c.CAFilePath,
+		InactivityTimeoutSeconds:  c.InactivityTimeoutSeconds,
+		OCLoginCommand:            c.OCLoginCommand,
+		StaticUserBearerToken:     c.StaticUserBearerToken,
+		StaticUserBearerTokenFile: c.StaticUserBearerTokenFile,
+		kubeconfigUser:            c.kubeconfigUser,
 	}
 
 	if len(c.IssuerURL) > 0 {
@@ -177,7 +210,14 @@ func (c *AuthOptions) Validate() []error {
 		if c.StaticUserBearerToken != "" {
 			errs = append(errs, flags.NewInvalidFlagError("k8s-auth-bearer-token", "cannot be used with --user-auth=\"oidc\" or --user-auth=\"openshift\""))
 		}
+
+		if c.StaticUserBearerTokenFile != "" {
+			errs = append(errs, flags.NewInvalidFlagError("k8s-auth-bearer-token-file", "cannot be used with --user-auth=\"oidc\" or --user-auth=\"openshift\""))
+		}
 	case flagvalues.AuthTypeDisabled:
+		if c.StaticUserBearerToken != "" && c.StaticUserBearerTokenFile != "" {
+			errs = append(errs, fmt.Errorf("cannot provide both --k8s-auth-bearer-token and --k8s-auth-bearer-token-file"))
+		}
 	default:
 		errs = append(errs, flags.NewInvalidFlagError("user-auth", "must be one of: oidc, openshift, disabled"))
 	}
@@ -223,8 +263,12 @@ func (c *completedOptions) ApplyTo(
 
 	useSecureCookies := srv.BaseURL.Scheme == "https"
 
-	if c.AuthType == flagvalues.AuthTypeDisabled && c.StaticUserBearerToken != "" {
+	srv.AuthDisabled = c.AuthType == flagvalues.AuthTypeDisabled
+	if srv.AuthDisabled && c.StaticUserBearerToken != "" {
 		srv.InternalProxiedK8SClientConfig.BearerToken = c.StaticUserBearerToken
+	}
+	if srv.AuthDisabled && c.StaticUserBearerTokenFile != "" {
+		srv.InternalProxiedK8SClientConfig.BearerTokenFile = c.StaticUserBearerTokenFile
 	}
 
 	var err error
@@ -245,6 +289,27 @@ func (c *completedOptions) ApplyTo(
 	return nil
 }
 
+// getStaticAuthenticator returns a nil Authenticator, which disables the
+// console, when there is no identity to run requests as.
+func (c *completedOptions) getStaticAuthenticator(baseURL *url.URL) auth.Authenticator {
+	const warning = "running with AUTHENTICATION DISABLED -- everyone who can reach the console acts as %s"
+
+	switch {
+	case c.StaticUserBearerToken != "":
+		klog.Warningf(warning, "the configured bearer token's user")
+		return static.NewStaticAuthenticator(auth.User{Token: c.StaticUserBearerToken}, baseURL)
+	case c.StaticUserBearerTokenFile != "":
+		klog.Warningf(warning, "the configured bearer token's user")
+		return static.NewAmbientAuthenticator(transport.NewCachedFileTokenSource(c.StaticUserBearerTokenFile), baseURL)
+	case c.kubeconfigUser != nil:
+		klog.Warningf(warning, "the kubeconfig's user")
+		return static.NewAmbientAuthenticator(c.kubeconfigUser.tokenSource, baseURL)
+	default:
+		klog.Warning("console is disabled -- no authentication method configured")
+		return nil
+	}
+}
+
 func (c *completedOptions) getAuthenticator(
 	baseURL *url.URL,
 	k8sEndpoint *url.URL,
@@ -255,15 +320,7 @@ func (c *completedOptions) getAuthenticator(
 ) (auth.Authenticator, error) {
 
 	if c.AuthType == flagvalues.AuthTypeDisabled {
-		if c.StaticUserBearerToken == "" {
-			klog.Warning("console is disabled -- no authentication method configured")
-			return nil, nil
-		}
-
-		klog.Warning("running with AUTHENTICATION DISABLED -- for development use only!")
-		return static.NewStaticAuthenticator(auth.User{
-			Token: c.StaticUserBearerToken,
-		}), nil
+		return c.getStaticAuthenticator(baseURL), nil
 	}
 
 	flags.FatalIfFailed(flags.ValidateFlagNotEmpty("base-address", baseURL.String()))

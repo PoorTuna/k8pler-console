@@ -41,6 +41,40 @@ exact fork point and license.
 
 ## Quick start
 
+Needs nothing but a cluster: no Prometheus, no OIDC provider, no OLM. Works with
+k3s, k3d, kind, and any other conformant Kubernetes.
+
+### On your machine, with Docker
+
+Uses your kubeconfig, like `kubectl` does. The cluster can be remote, or a k3d
+or kind one running on the same machine.
+
+```bash
+docker compose up
+open http://localhost:9000
+```
+
+Or without this repo:
+
+```bash
+docker run --rm -p 127.0.0.1:9000:9000 \
+  -v ~/.kube/config:/kubeconfig:ro \
+  poortuna/k8pler-console
+```
+
+| Compose variable | Purpose | Default |
+|---|---|---|
+| `K8PLER_KUBECONFIG` | kubeconfig to mount | `~/.kube/config` |
+| `K8PLER_CONTEXT` | context to use (`-e BRIDGE_KUBECONFIG_CONTEXT` with `docker run`) | current context |
+| `K8PLER_PORT` | local port | `9000` |
+| `K8PLER_UID` | user to run as. On Linux, set it to `$(id -u)` so the container can read your kubeconfig (`--user` with `docker run`) | `1001` |
+
+There is no login: whoever opens the console acts as your kubeconfig user. Keep
+the port on `127.0.0.1`. More in
+[`docs/RUNNING-ON-KUBERNETES.md`](docs/RUNNING-ON-KUBERNETES.md#with-a-kubeconfig).
+
+### In the cluster, with Helm
+
 ```bash
 helm install k8pler-console ./charts/k8pler-console \
   -f charts/k8pler-console/examples/minimal-values.yaml
@@ -96,6 +130,9 @@ docker build -t k8pler-console:latest .  # or just the container image
 ```
 
 ### Run against a cluster
+
+With your kubeconfig and no login, plain `./bin/bridge` is enough. With OIDC
+login:
 
 ```bash
 export KUBECONFIG=/path/to/kubeconfig

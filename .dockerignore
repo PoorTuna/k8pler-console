@@ -1,1 +1,4 @@
 **/*/node_modules
+bin
+frontend/public/dist
+kubeconfig

@@ -18,3 +18,22 @@ subjects:
     name: {{ include "k8pler-console.serviceAccountName" . }}
     namespace: {{ .Release.Namespace }}
 {{- end }}
+{{- if include "k8pler-console.usesOwnServiceAccount" . }}
+---
+# auth.type=disabled without a static token: every request runs as this
+# ServiceAccount, so this is what the console can do.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "k8pler-console.fullname" . }}-no-login
+  labels:
+    {{- include "k8pler-console.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ .Values.auth.disabled.clusterRole }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "k8pler-console.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

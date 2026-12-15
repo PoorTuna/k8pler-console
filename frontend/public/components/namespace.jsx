@@ -49,6 +49,7 @@ import {
 } from '../models';
 import { coFetchJSON } from '../co-fetch';
 import { k8sGet, referenceForModel } from '../module/k8s';
+import { fetchNamespaceMetricsFromMetricsServer } from '../module/k8s/metrics-server';
 import * as UIActions from '../actions/ui';
 import { DetailsPage, ListPage, Table, TableData } from './factory';
 import {
@@ -148,6 +149,10 @@ const nsMenuActions = [
 ];
 
 const fetchNamespaceMetrics = () => {
+  if (!PROMETHEUS_BASE_PATH) {
+    // eslint-disable-next-line no-console
+    return fetchNamespaceMetricsFromMetricsServer().catch(console.error);
+  }
   const metrics = [
     {
       key: 'memory',

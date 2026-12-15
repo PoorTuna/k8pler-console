@@ -6,6 +6,33 @@ set `-service-ca-file`, `-k8s-mode-off-cluster-thanos`,
 `-k8s-mode-off-cluster-alertmanager`, or `-k8s-mode-off-cluster-gitops` and
 none of the OpenShift monitoring/GitOps proxies get wired up.
 
+## With a kubeconfig
+
+Started outside a cluster without `-k8s-mode`, the bridge uses `$KUBECONFIG`
+(`/kubeconfig` in the container image) or `~/.kube/config`. To pick another one,
+use `-kubeconfig` and `-kubeconfig-context`. That sets the API server address,
+CA and credentials, and defaults `-user-auth` to `disabled`,
+`-user-settings-location` to `localstorage` and `-base-address` to
+`http://localhost:9000`.
+
+- **Credentials**: tokens, token files and client certificates (what k3s, k3d and
+  kind generate). Exec plugins (EKS, GKE, ...) aren't supported: the plugin isn't
+  in the image. Put a ServiceAccount token in the kubeconfig instead.
+- **Certificate files**: a kubeconfig that refers to certificates by path
+  (minikube) needs `kubectl config view --raw --flatten` before mounting it.
+- **Clusters on the Docker host**: `127.0.0.1` and `0.0.0.0` addresses are
+  rerouted to `host.docker.internal`, with TLS still verified against the
+  original name. On Linux that needs
+  `--add-host host.docker.internal:host-gateway`, or `--network host`.
+- **k3s from another machine**: `/etc/rancher/k3s/k3s.yaml` says `127.0.0.1`;
+  replace that with the server's address. If the certificate doesn't cover it,
+  start k3s with `--tls-san <address>`.
+- **Opening it by another name**: requests for hosts other than loopback and
+  `-base-address` get a 401, which protects against DNS rebinding. Set
+  `-base-address` (`BRIDGE_BASE_ADDRESS`) to the address you use.
+- **With OIDC login** (`-user-auth oidc`): only the address and CA are used. The
+  kubeconfig's credentials are dropped, so users keep their own permissions.
+
 ## Development (off-cluster)
 
 ```
@@ -58,8 +85,9 @@ Same auth flags, but:
   Requires `-user-auth-oidc-issuer-url`, `-user-auth-oidc-client-id`, and one
   of `-user-auth-oidc-client-secret` / `-user-auth-oidc-client-secret-file`.
   **This is what we use** — see `deploy/` for a Dex-backed example.
-- `disabled` — no login UI, every request uses `-k8s-auth-bearer-token`
-  (dev only).
+- `disabled` — no login UI. Every request uses the kubeconfig's user,
+  `-k8s-auth-bearer-token`, or `-k8s-auth-bearer-token-file` (re-read, so it
+  suits ServiceAccount tokens).
 - `openshift` — upstream default, requires an OpenShift OAuth server. Not
   applicable here.
 
